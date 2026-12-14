@@ -15,7 +15,7 @@
 ```
 Браузер → http://localhost:8080 → nginx:80 (контейнер frontend)
                                   ├─ /, /app, /assets/* → /usr/share/nginx/html + SPA-fallback
-                                  └─ /api/* → proxy_pass → backend:3000 → SQLite (/data/tasks.sqlite)
+                                  └─ /api/* → proxy_pass → todoai-backend:3000 → SQLite (/data/tasks.sqlite)
                                                                           └─ volume todoai-data
 ```
 
@@ -30,7 +30,7 @@
   - Healthcheck: `wget http://127.0.0.1/healthz`.
 - **Nginx** (`frontend/nginx/default.conf`):
   - SPA-fallback `try_files $uri $uri/ /index.html` — `/app` и любой другой путь отдают `index.html`, поэтому прямой заход и обновление страницы на `/app` работают;
-  - `/api/` проксируется на `http://backend:3000` без переписывания пути; адрес резолвится через встроенный DNS Docker (`resolver 127.0.0.11 valid=10s`) с переменной `$api_upstream`, поэтому nginx переживает перезапуск backend и стартует независимо от порядка запуска;
+  - `/api/` проксируется на `http://todoai-backend:3000` без переписывания пути; адрес резолвится через встроенный DNS Docker (`resolver 127.0.0.11 valid=10s`) с переменной `$api_upstream`, поэтому nginx переживает перезапуск backend и стартует независимо от порядка запуска. `todoai-backend` — уникальный сетевой алиас сервиса `backend` в сети `default` (задан в `compose.yaml`): имя `backend` в общей сети `aidreams` занято Go-бэкендом AiDreamsStudio, а frontend TODOAI подключён к обеим сетям, поэтому без уникального алиаса `/api/*` уходили бы в чужой контейнер и получали `404 page not found`;
   - `/healthz` — служебный ответ `ok` для healthcheck, не пишется в access log;
   - `/assets/*` — `Cache-Control: public, max-age=31536000, immutable` (хешированные имена Vite), `index.html` — `no-cache`;
   - gzip для текстовых ресурсов; заголовки `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`; `server_tokens off`.
@@ -88,13 +88,13 @@ docker compose -f compose.yaml -f compose.aidreams.yaml up -d --build
 Что меняет override по сравнению с самостоятельным запуском:
 
 - `frontend` подключается к внешней сети `aidreams` с DNS-алиасом `todoai` и остаётся в собственной сети
-  (`default`), чтобы по-прежнему ходить в `backend:3000`; общий nginx проксирует `http://todoai:80`.
+  (`default`), чтобы по-прежнему ходить в `todoai-backend:3000`; общий nginx проксирует `http://todoai:80`.
 - публикация порта 8080 снимается (`ports: !reset []`) — наружу смотрит только общий nginx на 80/443;
 - `backend` получает `COOKIE_SECURE=true` (по умолчанию; можно переопределить переменной окружения
   `COOKIE_SECURE=false` только для отладочного HTTP) — за HTTPS cookie сессии уходит с флагом `Secure`.
 
 Общий nginx (`AiDreamsStudioDevops`) терминирует TLS и проксирует весь трафик поддомена на `todoai:80`;
-дальше nginx фронтенда отдаёт статику и сам проксирует `/api/` на `backend:3000`. `/api` и cookie
+дальше nginx фронтенда отдаёт статику и сам проксирует `/api/` на `todoai-backend:3000` (уникальный алиас, не конфликтующий с `backend` из AiDreamsStudio в сети `aidreams`). `/api` и cookie
 `todoai_session` работают same-origin. DNS-запись `todoai.aidreamsstudio.ru`, выпуск сертификата Let's Encrypt,
 `TODOAI_DOMAIN` в `.env` devops-репозитория и переключение `NGINX_MODE` описаны в README devops
 (раздел «Новый сайт (пример — «Список задач», TODOAI)»).
@@ -177,7 +177,7 @@ docker compose -f compose.yaml -f compose.aidreams.yaml config
 | `frontend` не стартует / `502 Bad Gateway` на `/api` | `docker compose ps` и `docker compose logs backend frontend`; `frontend` ждёт healthcheck backend, но при падении backend смотрите его логи |
 | После изменений кода старая версия | Пересоберите: `docker compose up --build -d` |
 | Задачи пропали после очистки | Был выполнен `docker compose down -v` или удалён том `todoai-data`; восстановите из резервной копии |
-| Нужно поменять только порт внутри контейнера или upstream API | Отредактируйте `frontend/nginx/default.conf` (upstream `backend:3000`) и пересоберите frontend; для смены внешнего порта достаточно `APP_PORT` |
+| Нужно поменять только порт внутри контейнера или upstream API | Отредактируйте `frontend/nginx/default.conf` (upstream `todoai-backend:3000`) и пересоберите frontend; для смены внешнего порта достаточно `APP_PORT` |
 
 ## Связанные файлы
 

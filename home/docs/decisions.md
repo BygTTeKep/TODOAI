@@ -150,7 +150,7 @@
 
 **Решение.**
 - Два multi-stage образа. `backend/Dockerfile`: `node:24-alpine`, стадии `deps` (`npm ci --omit=dev`) → `build` (`npm ci --include=dev` + `nest build`) → `runtime` (только production-`node_modules`, `dist/`, `package.json`; пользователь `node`, uid 1000; `DATABASE_PATH=/data/tasks.sqlite`; healthcheck `/api/health`). `frontend/Dockerfile`: `node:24-alpine` собирает Vite с build-arg `VITE_API_BASE_URL=/api`, затем `nginx:alpine` отдаёт статику и проксирует `/api/`.
-- `frontend/nginx/default.conf`: SPA-fallback на `index.html` для `/app`; `/api/` → `http://backend:3000` без переписывания пути; upstream через переменную и `resolver 127.0.0.11 valid=10s`, чтобы nginx не зависел от IP backend при перезапуске; `/healthz`; immutable-кэш для `/assets/*`, `no-cache` для `index.html`; gzip и базовые security-заголовки.
+- `frontend/nginx/default.conf`: SPA-fallback на `index.html` для `/app`; `/api/` → `http://todoai-backend:3000` (см. D18) без переписывания пути; upstream через переменную и `resolver 127.0.0.11 valid=10s`, чтобы nginx не зависел от IP backend при перезапуске; `/healthz`; immutable-кэш для `/assets/*`, `no-cache` для `index.html`; gzip и базовые security-заголовки.
 - `compose.yaml` (project `name: todoai`): сервис `frontend` публикует только `${APP_PORT:-8080}:80`; `backend` доступен только во внутренней сети (`expose: 3000`). `frontend` стартует после `backend` со статусом `healthy`; у backend `init: true`; обоим сервисам добавлены `no-new-privileges`, `restart: unless-stopped` и ротация логов.
 - Данные — в named volume `todoai-data` (фиксированное имя), смонтированном в `/data`: пользователи, сессии и задачи (D16). Том переживает `restart`, `down` и `up --build`; удаляется только `docker compose down -v`.
 - CORS в compose по умолчанию выключен (`CORS_ORIGINS` пуст), так как браузер обращается к `/api` на том же origin через nginx; cookie сессии same-origin работают без CORS. Переменные `APP_PORT`, `CORS_ORIGINS` и `COOKIE_SECURE` настраиваются через корневой `.env` (пример — `.env.example`); `COOKIE_SECURE=true` включается только за HTTPS.
@@ -199,16 +199,35 @@
 **Контекст.** Проект нужно добавить в инфраструктурный репозиторий `AiDreamsStudioDevops`, который держит общий nginx на 80/443 и проксирует домены в контейнеры подпроектов по внешней docker-сети `aidreams`. TODOAI — отдельный репозиторий с собственным `compose.yaml` (backend + frontend-nginx + том `todoai-data`), и ломать его самостоятельный запуск на `localhost:8080` нельзя.
 
 **Решение.**
-- В TODOAI добавлен override `compose.aidreams.yaml`: `frontend` подключается к внешней сети `aidreams` с DNS-алиасом `todoai`, остаётся в сети `default` (доступ к `backend:3000`), публикация порта 8080 снимается через `ports: !reset []`, `backend` получает `COOKIE_SECURE=true` (по умолчанию; для отладочного HTTP переопределяется). Запуск: `docker compose -f compose.yaml -f compose.aidreams.yaml up -d --build`. Базовый `compose.yaml` не изменён — standalone-запуск и тесты Docker остаются прежними.
+- В TODOAI добавлен override `compose.aidreams.yaml`: `frontend` подключается к внешней сети `aidreams` с DNS-алиасом `todoai`, остаётся в сети `default` (доступ к `todoai-backend:3000`), публикация порта 8080 снимается через `ports: !reset []`, `backend` получает `COOKIE_SECURE=true` (по умолчанию; для отладочного HTTP переопределяется). Запуск: `docker compose -f compose.yaml -f compose.aidreams.yaml up -d --build`. Базовый `compose.yaml` не изменён — standalone-запуск и тесты Docker остаются прежними.
 - В `AiDreamsStudioDevops` добавлена переменная `TODOAI_DOMAIN=todoai.aidreamsstudio.ru` (`.env.example`, `environment` сервиса nginx, дефолт в `docker-compose.yml`), server-блоки в `nginx/http/sites.conf.template` и `nginx/https/sites.conf.template` (upstream `http://todoai:80`, сертификат `certs/live/todoai.aidreamsstudio.ru/`, редирект http → https), команда certbot и раздел README с порядком подключения и чеклистом.
-- Общий nginx терминирует TLS и проксирует весь трафик на `todoai:80`; nginx фронтенда TODOAI отдаёт статику и проксирует `/api/` на собственный `backend:3000`. Cookie `todoai_session` same-origin и с флагом `Secure` (через `COOKIE_SECURE=true`), поэтому вход работает по HTTPS.
+- Общий nginx терминирует TLS и проксирует весь трафик на `todoai:80`; nginx фронтенда TODOAI отдаёт статику и проксирует `/api/` на собственный бэкенд по уникальному алиасу `todoai-backend:3000` (см. D18). Cookie `todoai_session` same-origin и с флагом `Secure` (через `COOKIE_SECURE=true`), поэтому вход работает по HTTPS.
 
 **Альтернативы.**
 - Добавить TODOAI в сеть `aidreams` прямо в базовом `compose.yaml` — сломал бы standalone-запуск без созданной сети `aidreams` и публикацию 8080.
-- Проксировать `/api` в TODOAI напрямую из общего nginx — пришлось бы дублировать знание о `backend:3000` и его сети; фронтенд-nginx TODOAI уже это делает.
+- Проксировать `/api` в TODOAI напрямую из общего nginx — пришлось бы дублировать знание о `todoai-backend:3000` и его сети; фронтенд-nginx TODOAI уже это делает.
 - Отдельный compose-файл-клон вместо override — дублирование сервисов и риск расхождения.
 - Выпускать TLS внутри контейнера TODOAI — противоречит принятой в AiDreamsStudio схеме единого TLS-терминатора.
 
 **Последствия.**
 - В production на сервере нужны: A-запись `todoai.aidreamsstudio.ru` на IP сервера, сеть `aidreams` с контейнером `todoai-frontend-1` (алиас `todoai`), сертификат Let's Encrypt и `NGINX_MODE=https` в devops. Порядок и предупреждение не пересоздавать работающий https-nginx до выпуска сертификата — в README AiDreamsStudioDevops.
 - На машине разработки проверено: объединённый compose-config, рендер шаблонов http/https и `nginx -t`, а также реальная цепочка «временный общий nginx (самоподписанный сертификат) → todoai:80 → backend» для `/`, `/app`, `/api/health`, `/api/tasks`, редиректа и ассетов. DNS-запись и выпуск боевого сертификата выполняются на сервере.
+
+## D18. Уникальный алиас `todoai-backend` для API (фикс `404 page not found` на `/api/*` в сети `aidreams`)
+
+**Контекст.** После публикации TODOAI на `todoai.aidreamsstudio.ru` сайт и лендинг открывались, но `/api/health`, `/api/auth/me` и `/api/tasks` отвечали `404 page not found` (plain text, 18 байт). Это стандартный ответ Go-бэкенда AiDreamsStudio, у которого в общей сети `aidreams` есть сетевой алиас `backend` (сервис `app`). TODOAI-frontend в режиме поддомена подключён к двум сетям — `todoai_default` и `aidreams`, — а его nginx резолвил upstream по имени `backend:3000` через Docker DNS и попадал в чужой контейнер. На пустой `/api/auth/me` фронтенд показывал «Не удалось проверить вход» с текстом 404-фолбэка «Задача не найдена…», что маскировало сетевую причину.
+
+**Решение.**
+- В `compose.yaml` сервису `backend` назначен уникальный сетевой алиас `todoai-backend` в сети `default`; имя сервиса `backend` и остальные ссылки (`depends_on`, healthcheck) сохранены. На сеть `aidreams` бэкенд не подключён.
+- В `frontend/nginx/default.conf` upstream изменён на `http://todoai-backend:3000`. Алиас существует только в сети `todoai_default`, поэтому резолвится однозначно, даже когда frontend одновременно находится в `aidreams` (именно там живёт `todoai:80` для общего nginx).
+- 404-фолбэк в `frontend/src/api/http.ts` заменён на нейтральное «Сервер не нашёл запрошенный ресурс. Возможно, приложение обновляется — попробуйте ещё раз чуть позже.»: серверные 404 по задачам по-прежнему приходят с JSON-сообщением «Задача не найдена» и его и показывают.
+
+**Альтернативы.**
+- Переименовать сервис `backend` → `todoai-backend` целиком — рабочий вариант, но затрагивает `depends_on`, healthcheck, команды `docker compose exec backend` и документацию; алиаса достаточно.
+- Подключать frontend только к `aidreams`, а бэкенд — тоже к `aidreams` с уникальным алиасом — смешивает сети проектов и лишний раз светит БД-контейнеры; текущая схема изолирует backend в сети проекта.
+- Проксировать `/api` на уровне общего nginx — дублирование маршрутизации, см. D17.
+
+**Последствия.**
+- Нужна пересборка frontend-образа (изменён nginx-конфиг) и пересоздание контейнеров (`docker compose -f compose.yaml -f compose.aidreams.yaml up -d --build`); том `todoai-data` сохраняется.
+- После деплоя `/api/health` должен возвращать JSON `{"status":"ok"}`, `/api/auth/me` без cookie — `401 {"message":"Требуется вход"}`, а не `404 page not found`.
+- Проверено локально с имитацией конфликта: на сети `aidreams` поднят контейнер с алиасом `backend`, возвращающий 404, frontend TODOAI подключён к `aidreams`; запросы к `/api/health` и `/api/auth/me` через frontend всё равно уходят в `todoai-backend` и возвращают 200/401.

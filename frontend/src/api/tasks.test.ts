@@ -106,7 +106,8 @@ describe('tasksApi', () => {
     );
 
     await expect(tasksApi.remove(task.id)).rejects.toMatchObject({
-      message: 'Задача не найдена — возможно, она уже удалена.',
+      message:
+        'Сервер не нашёл запрошенный ресурс. Возможно, приложение обновляется — попробуйте ещё раз чуть позже.',
       status: 404,
     });
   });
