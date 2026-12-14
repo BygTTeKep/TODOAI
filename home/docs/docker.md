@@ -74,6 +74,39 @@ docker compose logs -f backend frontend     # смотреть логи
 docker compose restart backend              # перезапустить только API
 ```
 
+## Подключение к AiDreamsStudioDevops (todoai.aidreamsstudio.ru)
+
+Для публикации на поддомене `todoai.aidreamsstudio.ru` через общий nginx проекта
+[AiDreamsStudioDevops](/home/alex/thecreator/AiDreamsStudio/AiDreamsStudioDevops/README.md) используется
+override-файл `compose.aidreams.yaml`:
+
+```bash
+# из корня TODOAI; сеть aidreams должна существовать (её создаёт бэкенд AiDreamsStudio)
+docker compose -f compose.yaml -f compose.aidreams.yaml up -d --build
+```
+
+Что меняет override по сравнению с самостоятельным запуском:
+
+- `frontend` подключается к внешней сети `aidreams` с DNS-алиасом `todoai` и остаётся в собственной сети
+  (`default`), чтобы по-прежнему ходить в `backend:3000`; общий nginx проксирует `http://todoai:80`.
+- публикация порта 8080 снимается (`ports: !reset []`) — наружу смотрит только общий nginx на 80/443;
+- `backend` получает `COOKIE_SECURE=true` (по умолчанию; можно переопределить переменной окружения
+  `COOKIE_SECURE=false` только для отладочного HTTP) — за HTTPS cookie сессии уходит с флагом `Secure`.
+
+Общий nginx (`AiDreamsStudioDevops`) терминирует TLS и проксирует весь трафик поддомена на `todoai:80`;
+дальше nginx фронтенда отдаёт статику и сам проксирует `/api/` на `backend:3000`. `/api` и cookie
+`todoai_session` работают same-origin. DNS-запись `todoai.aidreamsstudio.ru`, выпуск сертификата Let's Encrypt,
+`TODOAI_DOMAIN` в `.env` devops-репозитория и переключение `NGINX_MODE` описаны в README devops
+(раздел «Новый сайт (пример — «Список задач», TODOAI)»).
+
+Проверка объединённой конфигурации без запуска:
+
+```bash
+docker compose -f compose.yaml -f compose.aidreams.yaml config
+```
+
+Самостоятельный запуск `docker compose up -d --build` (порт 8080) при этом не меняется.
+
 ## Переменные
 
 | Переменная | Где задаётся | По умолчанию | Назначение |
@@ -134,6 +167,8 @@ docker compose restart backend              # перезапустить тол�
 - Резервное копирование и восстановление по командам из раздела выше проверены: после удаления всех задач и восстановления архива обе задачи вернулись в список, владелец файлов в `/data` — `node` (uid 1000).
 - `APP_PORT=8091 docker compose config` подставляет порт `8091`; `CORS_ORIGINS` и `COOKIE_SECURE` пробрасываются в backend.
 
+- Интеграция с AiDreamsStudioDevops: шаблоны `nginx/http` и `nginx/https` отрендерены с `TODOAI_DOMAIN=todoai.aidreamsstudio.ru` и проходят `nginx -t`; временный общий nginx с самоподписанным сертификатом по цепочке «общий nginx → todoai:80 (frontend TODOAI) → backend:3000» отдаёт `/` и `/app` (200), `/api/health` (200), `/api/tasks` без cookie (401), редирект HTTP → HTTPS (301) и ассеты с `immutable`-кэшем и gzip; запросы с неизвестным Host отбиваются (444).
+
 ## Устранение неполадок
 
 | Симптом | Что проверить |
@@ -146,7 +181,7 @@ docker compose restart backend              # перезапустить тол�
 
 ## Связанные файлы
 
-- `compose.yaml`, `.env.example` — в корне репозитория.
+- `compose.yaml`, `compose.aidreams.yaml`, `.env.example` — в корне репозитория.
 - `backend/Dockerfile`, `backend/.dockerignore`.
 - `frontend/Dockerfile`, `frontend/.dockerignore`, `frontend/nginx/default.conf`.
 - Решения и альтернативы — в [decisions.md](./decisions.md), решение D15.

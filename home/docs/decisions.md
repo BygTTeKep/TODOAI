@@ -193,3 +193,22 @@
 - Восстановления пароля и смены пароля нет — пользователь предупреждён; при утрате пароля создаётся новый аккаунт.
 - Нет rate limiting и блокировки после неудачных попыток входа; для публичного развёртывания нужен HTTPS (`COOKIE_SECURE=true`) и желательно ограничение попыток входа.
 - При добавлении email/восстановления пароля потребуются новые таблицы/поля и почтовый сервис; текущая схема это допускает.
+
+## D17. Публикация на поддомене `todoai.aidreamsstudio.ru` (AiDreamsStudioDevops)
+
+**Контекст.** Проект нужно добавить в инфраструктурный репозиторий `AiDreamsStudioDevops`, который держит общий nginx на 80/443 и проксирует домены в контейнеры подпроектов по внешней docker-сети `aidreams`. TODOAI — отдельный репозиторий с собственным `compose.yaml` (backend + frontend-nginx + том `todoai-data`), и ломать его самостоятельный запуск на `localhost:8080` нельзя.
+
+**Решение.**
+- В TODOAI добавлен override `compose.aidreams.yaml`: `frontend` подключается к внешней сети `aidreams` с DNS-алиасом `todoai`, остаётся в сети `default` (доступ к `backend:3000`), публикация порта 8080 снимается через `ports: !reset []`, `backend` получает `COOKIE_SECURE=true` (по умолчанию; для отладочного HTTP переопределяется). Запуск: `docker compose -f compose.yaml -f compose.aidreams.yaml up -d --build`. Базовый `compose.yaml` не изменён — standalone-запуск и тесты Docker остаются прежними.
+- В `AiDreamsStudioDevops` добавлена переменная `TODOAI_DOMAIN=todoai.aidreamsstudio.ru` (`.env.example`, `environment` сервиса nginx, дефолт в `docker-compose.yml`), server-блоки в `nginx/http/sites.conf.template` и `nginx/https/sites.conf.template` (upstream `http://todoai:80`, сертификат `certs/live/todoai.aidreamsstudio.ru/`, редирект http → https), команда certbot и раздел README с порядком подключения и чеклистом.
+- Общий nginx терминирует TLS и проксирует весь трафик на `todoai:80`; nginx фронтенда TODOAI отдаёт статику и проксирует `/api/` на собственный `backend:3000`. Cookie `todoai_session` same-origin и с флагом `Secure` (через `COOKIE_SECURE=true`), поэтому вход работает по HTTPS.
+
+**Альтернативы.**
+- Добавить TODOAI в сеть `aidreams` прямо в базовом `compose.yaml` — сломал бы standalone-запуск без созданной сети `aidreams` и публикацию 8080.
+- Проксировать `/api` в TODOAI напрямую из общего nginx — пришлось бы дублировать знание о `backend:3000` и его сети; фронтенд-nginx TODOAI уже это делает.
+- Отдельный compose-файл-клон вместо override — дублирование сервисов и риск расхождения.
+- Выпускать TLS внутри контейнера TODOAI — противоречит принятой в AiDreamsStudio схеме единого TLS-терминатора.
+
+**Последствия.**
+- В production на сервере нужны: A-запись `todoai.aidreamsstudio.ru` на IP сервера, сеть `aidreams` с контейнером `todoai-frontend-1` (алиас `todoai`), сертификат Let's Encrypt и `NGINX_MODE=https` в devops. Порядок и предупреждение не пересоздавать работающий https-nginx до выпуска сертификата — в README AiDreamsStudioDevops.
+- На машине разработки проверено: объединённый compose-config, рендер шаблонов http/https и `nginx -t`, а также реальная цепочка «временный общий nginx (самоподписанный сертификат) → todoai:80 → backend» для `/`, `/app`, `/api/health`, `/api/tasks`, редиректа и ассетов. DNS-запись и выпуск боевого сертификата выполняются на сервере.

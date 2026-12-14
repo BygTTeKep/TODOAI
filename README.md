@@ -51,6 +51,14 @@ APP_PORT=8090 docker compose up -d   # другой порт на хосте
 
 Внутри собираются два multi-stage образа: NestJS API (`node:24-alpine`, non-root, healthcheck) и фронтенд (`node:24-alpine` → `nginx:alpine` со статикой, SPA-fallback для `/app` и прокси `/api/`). Том `todoai-data` хранит SQLite в `/data`. Подробности, бэкапы и устранение неполадок — в [home/docs/docker.md](./home/docs/docker.md).
 
+**Поддомен `todoai.aidreamsstudio.ru`.** Для работы за общим nginx [AiDreamsStudioDevops](../AiDreamsStudio/AiDreamsStudioDevops/README.md) используется override `compose.aidreams.yaml`: он подключает `frontend` к сети `aidreams` с DNS-алиасом `todoai`, снимает публикацию порта 8080 и включает `COOKIE_SECURE=true` для HTTPS-cookie.
+
+```bash
+docker compose -f compose.yaml -f compose.aidreams.yaml up -d --build
+```
+
+DNS-запись, сертификат Let's Encrypt, `TODOAI_DOMAIN` в `.env` devops-репозитория и переключение `NGINX_MODE` — в [README AiDreamsStudioDevops](../AiDreamsStudio/AiDreamsStudioDevops/README.md) и [home/docs/docker.md](./home/docs/docker.md).
+
 ### Вариант 2 — локальная разработка
 
 Требуется **Node.js 24+** (проверено на Node 26.13) и npm.
@@ -85,6 +93,7 @@ npm run dev
 ```
 .
 ├── compose.yaml          Docker Compose: backend + frontend (nginx) + том todoai-data
+├── compose.aidreams.yaml override для поддомена todoai.aidreamsstudio.ru (сеть aidreams)
 ├── .env.example          APP_PORT и CORS_ORIGINS для compose
 ├── backend/              NestJS 12 (ESM) + node:sqlite
 │   ├── Dockerfile        multi-stage: deps → build → runtime (node:24-alpine, non-root)

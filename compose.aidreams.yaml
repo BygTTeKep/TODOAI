@@ -1,0 +1,29 @@
+# Подключение «Списка задач» к общему nginx AiDreamsStudioDevops:
+# поддомен todoai.aidreamsstudio.ru → todoai:80 (контейнер frontend в сети aidreams).
+#
+# Запуск из каталога TODOAI (сеть aidreams создаёт бэкенд AiDreamsStudio; если её нет:
+# docker network create aidreams):
+#   docker compose -f compose.yaml -f compose.aidreams.yaml up -d --build
+#
+# Отличия от standalone-запуска:
+#   - frontend дополнительно подключён к внешней сети aidreams с DNS-алиасом todoai;
+#   - порт 8080 наружу не публикуется — трафик принимает только общий nginx (80/443);
+#   - cookie сессии получает флаг Secure (за HTTPS общим nginx), по умолчанию true.
+#     Для отладочного HTTP-доступа по IP/без TLS можно временно задать COOKIE_SECURE=false.
+
+services:
+  backend:
+    environment:
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+
+  frontend:
+    ports: !reset []
+    networks:
+      default: {}
+      aidreams:
+        aliases:
+          - todoai
+
+networks:
+  aidreams:
+    external: true

@@ -13,6 +13,7 @@
 ```
 /home/alex/thecreator/TODOAI/
 ├── compose.yaml      Docker Compose: backend + frontend (nginx) + том todoai-data
+├── compose.aidreams.yaml  override для todoai.aidreamsstudio.ru: сеть aidreams (алиас todoai), без порта 8080, COOKIE_SECURE=true
 ├── .env.example      APP_PORT, CORS_ORIGINS, COOKIE_SECURE для compose
 ├── backend/          NestJS 12 (ESM, TypeScript) + встроенный node:sqlite
 │   ├── Dockerfile    multi-stage: deps → build → runtime (node:24-alpine, non-root)
@@ -84,6 +85,14 @@ docker compose down -v        # остановить и удалить том с
 ```
 
 Приложение: `http://localhost:8080` (лендинг), `http://localhost:8080/app` (приложение), API — через nginx на `http://localhost:8080/api/health`. Порт меняется переменной `APP_PORT`, флаг `Secure` cookie — `COOKIE_SECURE=true` (только за HTTPS). Подробности — в [`docs/docker.md`](./docs/docker.md).
+
+Для поддомена `todoai.aidreamsstudio.ru` (общий nginx `AiDreamsStudioDevops`):
+
+```bash
+docker compose -f compose.yaml -f compose.aidreams.yaml up -d --build
+```
+
+Override подключает `frontend` к внешней сети `aidreams` с алиасом `todoai`, снимает публикацию порта 8080 и включает `COOKIE_SECURE=true`. Полный порядок (DNS, сертификат, `TODOAI_DOMAIN` в `.env` devops) — в `/home/alex/thecreator/AiDreamsStudio/AiDreamsStudioDevops/README.md`.
 
 ## Архитектура
 
@@ -207,6 +216,7 @@ frontend/src/
 - `frontend/nginx/default.conf`: `try_files $uri $uri/ /index.html` — SPA-fallback для `/app`; `location /api/` проксирует на `http://backend:3000` без переписывания пути через переменную `$api_upstream` и `resolver 127.0.0.11 valid=10s ipv6=off`; `/assets/*` — `immutable`-кэш, `index.html` — `no-cache`; gzip; security-заголовки (`add_header` в location перекрывает серверные — повторяйте их). Cookie сессии same-origin через nginx работают без CORS.
 - В `compose.yaml` у backend `init: true`, у обоих сервисов `no-new-privileges:true`, `restart: unless-stopped`, ротация логов json-file (10 МБ × 3); `frontend` стартует после `backend` в состоянии `healthy`.
 - В Docker используется БД в томе `/data` (пользователи, сессии, задачи), а не локальный `backend/data/tasks.sqlite`. Том переживает `restart`, `down`, `up --build`; удаляется только `docker compose down -v`. Бэкапы и восстановление — в `docs/docker.md`.
+- **Интеграция с AiDreamsStudioDevops.** `compose.aidreams.yaml` — override для поддомена `todoai.aidreamsstudio.ru`: `frontend` получает сеть `aidreams` с DNS-алиасом `todoai` (плюс остаётся в `default` для доступа к `backend:3000`), `ports: !reset []` убирает публикацию 8080, `backend` получает `COOKIE_SECURE=true` (по умолчанию; переопределяется переменной окружения). Общий nginx в `AiDreamsStudioDevops` (`TODOAI_DOMAIN`) проксирует на `http://todoai:80` и терминирует TLS. Самостоятельный `docker compose up` не должен ломаться — проверяйте оба варианта (`docker compose config` и `docker compose -f compose.yaml -f compose.aidreams.yaml config`).
 - После изменения кода или `package-lock.json` нужна пересборка (`docker compose up --build -d`). Меняя nginx, compose, переменные или схему БД, обновляйте `docs/docker.md` и `.env.example`.
 
 ## Поведение и инварианты
